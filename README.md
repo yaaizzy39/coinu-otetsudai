@@ -11,13 +11,22 @@
 
 ## インストール
 
-1. このリポジトリの右上の「Code」→「Download ZIP」でダウンロードし、ZIP を展開する
-2. Chrome で `chrome://extensions` を開く
-3. 右上の「デベロッパーモード」をオンにする
-4. 「パッケージ化されていない拡張機能を読み込む」を押し、展開したフォルダ（`manifest.json` があるフォルダ）を選ぶ
+1. 最新版の ZIP（[coinu-otetsudai.zip](https://github.com/yaaizzy39/coinu-otetsudai/releases/latest/download/coinu-otetsudai.zip)）をダウンロードする
+2. ZIP を右クリック →「すべて展開」で展開する。できた `coinu-otetsudai` フォルダを、ずっと置いておける場所（例：ドキュメント）に移す
+3. Chrome で `chrome://extensions` を開き、右上の「デベロッパーモード」をオンにする
+4. 「パッケージ化されていない拡張機能を読み込む」を押し、`coinu-otetsudai` フォルダ（`manifest.json` があるフォルダ）を選ぶ
 5. ツールバーの拡張アイコンを押すとサイドパネルが開きます（ピン留めしておくと便利です）
 
-新しい版にするときは、同じようにダウンロードしたファイルで古いフォルダの中身を置き換え、`chrome://extensions` でこの拡張の「再読み込み」を押してください。
+使っている版は、`chrome://extensions` のこの拡張の欄で確かめられます。更新の内容は [Releases](https://github.com/yaaizzy39/coinu-otetsudai/releases) にあります。
+
+### 新しい版にするとき
+
+1. 上と同じリンクから最新版の ZIP をダウンロードして展開する
+2. 展開してできたフォルダの**中身を全部**、いま使っている `coinu-otetsudai` フォルダにコピーして上書きする
+3. `chrome://extensions` で、この拡張の「再読み込み」（丸い矢印）を押す
+
+> Chrome は、読み込んだフォルダの場所でこの拡張を見分けています。新しい版を別のフォルダとして読み込み直すと別の拡張として扱われ、
+> 保存したユーザーIDや読み込んだ成績は引き継がれません（古いほうを削除すると消えます）。必ず同じフォルダに上書きしてください。
 
 ## ブロック成績
 
