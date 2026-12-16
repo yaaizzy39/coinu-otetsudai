@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>COINUのお手伝い</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <header>
+    <h1>COINUのお手伝い</h1>
+  </header>
+
+  <nav class="tabs">
+    <button data-tab="history">ブロック成績</button>
+    <button data-tab="claim">まとめ請求</button>
+  </nav>
+
+
+  <div id="tab-history" hidden>
+    <section class="card">
+      <h2>参加したブロックの成績</h2>
+      <label class="field">
+        <span>あなたのユーザーID</span>
+        <div class="input-row">
+          <input type="text" id="hUserId" spellcheck="false" autocomplete="off" placeholder="例: 123456789">
+          <button id="hLoadBtn" class="primary">読み込む</button>
+        </div>
+        <small class="muted">プロフィールのURL（bitcoinu.org/user?id=…）の数字です。URLをそのまま貼っても使えます。</small>
+      </label>
+      <p id="hStatus" class="small"></p>
+      <div class="buttons">
+        <button id="hCsvMineBtn">自分の成績CSV</button>
+        <button id="hCsvAllBtn">グループ全員CSV</button>
+        <button id="hCsvPeopleBtn">相手ごとCSV</button>
+      </div>
+      <p class="muted small">ゲームのページは開かず、サイトが公開している結果データを読みます。結果が出たブロックは保存しておき、次からは新しいブロックと報酬の受け取り状況だけ読みます。
+        <button id="hReloadBtn" class="link">保存分を消して全部読み直す</button></p>
+    </section>
+
+    <section class="card" id="hSummary" hidden>
+      <h2>まとめ</h2>
+      <dl class="facts">
+        <dt>参加</dt><dd id="hSumBlocks">—</dd>
+        <dt>採掘ポイント</dt><dd id="hSumPoints">—</dd>
+        <dt>順位</dt><dd id="hSumRank">—</dd>
+        <dt>COINU報酬</dt><dd id="hSumReward">—</dd>
+        <dt>うち未受取</dt><dd id="hSumUnclaimed">—</dd>
+      </dl>
+    </section>
+
+    <div id="hList"></div>
+  </div>
+
+  <div id="tab-claim" hidden>
+    <section class="card">
+      <h2>報酬のまとめ請求（Etherscan の入力アシスト）</h2>
+      <p class="muted small">複数ブロックのプレイヤー分・ロックオーナー分を、Etherscan の Write Contract から1回の取引にまとめて請求するための入力を作ります。</p>
+      <ul class="steps muted">
+        <li>秘密鍵やリカバリーフレーズは使いません。取引の承認は、あなたのウォレットの確認画面で行います。</li>
+        <li>この拡張は Etherscan の Write ボタンを押しません。入力した内容を確かめてから、あなたが押してください。</li>
+        <li>1件でも通らない項目があると取引全体が失敗し、ガス代だけかかります。送る前に必ず「送る前の確認」で試します。</li>
+        <li>ふだんは公式サイトのブロック単位の請求が安全です。この機能は上級者向けの補助です。</li>
+      </ul>
+      <label class="field">
+        <span>あなたのユーザーID</span>
+        <input type="text" id="cUid" spellcheck="false" autocomplete="off" placeholder="例: 123456789">
+        <small class="muted">プロフィールのURL（bitcoinu.org/user?id=…）の数字です。プレイヤー分はこのIDの報酬を探します。</small>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="cAutoLocks" checked>
+        <span>自分が作ったロック（ロック元が上のID）の報酬も探す</span>
+      </label>
+      <label class="field">
+        <span>ほかに請求するロックID（任意）</span>
+        <input type="text" id="cLockIds" spellcheck="false" autocomplete="off" placeholder="例: 17, 158">
+        <small class="muted">別のXアカウントから作ったロックなど。カンマか空白で区切ります。ロック分の送り先は、ロックの持ち主（チェーンに記録されたアドレス）です。</small>
+      </label>
+      <div class="buttons">
+        <button id="cScanBtn" class="primary">請求できる報酬を調べる</button>
+      </div>
+      <p id="cStatus" class="small"></p>
+      <p class="muted small">配分の値は公式サイトが公開しているデータから組み直し、チェーンの配分表（Merkle ルート）と一致したブロックだけを使います。チェーンは公開のノード（publicnode など）で読むだけです。</p>
+    </section>
+
+    <section class="card" id="cResult" hidden>
+      <h2>請求するもの</h2>
+      <dl class="facts">
+        <dt>選んだ項目</dt><dd id="cSumCount">—</dd>
+        <dt>プレイヤー分</dt><dd id="cSumPlayer">—</dd>
+        <dt>ロック分</dt><dd id="cSumLock">—</dd>
+        <dt>合計</dt><dd id="cSumTotal">—</dd>
+      </dl>
+      <div class="buttons">
+        <button id="cSimBtn">送る前の確認（取引を試す）</button>
+      </div>
+      <div id="cTxs"></div>
+      <div class="buttons">
+        <button id="cFillBtn" class="primary" disabled>Etherscan を開いて入力する</button>
+      </div>
+      <ol class="steps muted">
+        <li>Etherscan の TokenMining のページ（Write Contract）が開きます。</li>
+        <li>関数の一覧の上に出る枠で「入力する」を押すと、claimBatch（プレイヤー分）・claimLockRewardBatch（ロック分）の欄に値が入ります。</li>
+        <li>入った値を確かめ、Connect Wallet でウォレットをつなぎ、Write を押してウォレットで承認します。プレイヤー分とロック分は別の取引です。</li>
+        <li>送ったあとは「請求できる報酬を調べる」で請求済みになったか確かめられます。</li>
+      </ol>
+    </section>
+
+    <div id="cBlocks"></div>
+  </div>
+
+  <script src="tabs.js"></script>
+  <script src="history.js"></script>
+  <script src="claimlib.js"></script>
+  <script src="claim.js"></script>
+</body>
+</html>
