@@ -130,10 +130,83 @@
     return { block, members, names: Object.fromEntries(nameOf) };
   }
 
-  // 1つのブロックを読む。参加していなければ joined: false
+  // 自分の受け取り（プレイヤー分と、自分が作ったロックの取り分）を、結果が出たグループ全部から集める。
+  // 報酬の半分がプレイヤー分、残りはロックした人たちに額の割合で（仕様 2-14。数えたロックが無ければ全額がプレイヤー分）。
+  // ロックの取り分は契約の _resolveLockRewardSplit と同じ「ロック分 × 自分のロック額 ÷ 数えたロックの合計」の切り捨て
+  function incomeOf(summary, sel, userId) {
+    const deps = new Map(); // `${ロック先}|${ロックID}` → ロック（額・ロック元）
+    const nameOf = new Map();
+    for (const p of sel?.players || []) {
+      const uid = String(p.data?.uid);
+      nameOf.set(uid, p.data?.name || uid);
+      for (const d of parseObj(p.data?.depIds).deposits || []) deps.set(`${uid}|${d.id}`, d);
+    }
+    const items = [];
+    for (const g of summary.groups || []) {
+      if (g.status !== 'completed') continue;
+      const lockIdsOf = new Map(); // 数えたロック（depositor_results）
+      for (const r of g.depositor_results || []) {
+        const uid = String(r.playerUid);
+        if (!lockIdsOf.has(uid)) lockIdsOf.set(uid, []);
+        lockIdsOf.get(uid).push(String(r.depositId));
+      }
+      for (const m of g.members || []) {
+        const uid = String(m.userId);
+        let full;
+        try {
+          full = BigInt(m.full_btcu_reward || 0);
+        } catch {
+          continue;
+        }
+        if (full <= 0n) continue;
+        const ids = lockIdsOf.get(uid) || [];
+        const player = ids.length ? full / 2n : full;
+        const base = { group: g.group_id, uid, name: nameOf.get(uid) || uid, claimKey: g.claimOverlayKey || '' };
+        if (uid === userId) items.push({ ...base, kind: 'player', id: uid, full: fromWei(full, 2), amount: fromWei(player, 2) });
+        const locks = ids.map((id) => ({ id, d: deps.get(`${uid}|${id}`) }));
+        if (!locks.some((l) => String(l.d?.idFrom) === userId)) continue;
+        let denom = 0n;
+        for (const l of locks) denom += BigInt(l.d?.amount || 0);
+        if (denom <= 0n) continue;
+        for (const l of locks) {
+          if (String(l.d?.idFrom) !== userId) continue;
+          items.push({ ...base, kind: 'lock', id: l.id, amount: fromWei(((full - player) * BigInt(l.d.amount)) / denom, 2) });
+        }
+      }
+    }
+    return items;
+  }
+
+  // 受け取り状況のファイルを、同じものは1回だけ読む
+  const claimReader = () => {
+    const seen = new Map();
+    return (key) => {
+      if (!key) return Promise.resolve(null);
+      if (!seen.has(key)) seen.set(key, getJson(key).catch(() => null));
+      return seen.get(key);
+    };
+  };
+  // role は 'player'（プレイヤー分。id はユーザーID）か 'depositor'（ロックの取り分。id はロックID）
+  const claimStateIn = (claims, role, id) => {
+    const v = (claims?.claims || []).find((c) => c.role === role && String(c.id) === id)?.claimed;
+    return v ? 'yes' : v === 0 ? 'no' : '';
+  };
+  const withClaims = (items, readClaims) =>
+    Promise.all(
+      items.map(async (i) => ({
+        ...i,
+        claimed: claimStateIn(await readClaims(i.claimKey), i.kind === 'player' ? 'player' : 'depositor', i.id) || i.claimed || '',
+      }))
+    );
+
+  // 1つのブロックを読む。参加していなければ joined: false（ロックの取り分があれば income に入る）
   async function loadBlock(n, userId, summary) {
     const t = summary.timeline || {};
-    const base = { block: n, start: t.chattingStart || 0, end: t.closeAt || 0, groupCount: (summary.groups || []).length };
+    const readClaims = claimReader();
+    // ロックの額とロック元は抽選の記録から（結果が出たグループがあるときだけ読む）
+    const sel = (summary.groups || []).some((g) => g.status === 'completed') ? await getJson(`entries/block${n}/game_selection.json`) : null;
+    const income = await withClaims(incomeOf(summary, sel, userId), readClaims);
+    const base = { block: n, start: t.chattingStart || 0, end: t.closeAt || 0, groupCount: (summary.groups || []).length, income };
     const g = (summary.groups || []).find((x) => (x.members || []).some((m) => String(m.userId) === userId));
     if (!g) return { ...base, joined: false, final: isFinal(summary) };
     const rec = {
@@ -145,7 +218,7 @@
       claimKey: g.claimOverlayKey || '',
     };
     if (g.status !== 'completed' || !g.detailKey) return { ...rec, final: false };
-    const [detail, claims] = await Promise.all([getJson(g.detailKey), g.claimOverlayKey ? getJson(g.claimOverlayKey) : null]);
+    const [detail, claims] = await Promise.all([getJson(g.detailKey), readClaims(g.claimOverlayKey)]);
     if (!detail) return { ...rec, final: false };
     if (detail.gameSkipped) return { ...rec, skipped: true, final: true };
     const { members, names } = extractGroup(summary, g, detail, claims);
@@ -155,34 +228,25 @@
   // 全グループの結果が出ていれば、もう変わらない（報酬の受け取り状況は別に読み直す）
   const isFinal = (summary) => (summary.groups || []).length > 0 && summary.groups.every((g) => g.status === 'completed');
 
-  // 受け取っていない人（報酬があるのに未受け取り）がいれば、受け取り状況を読み直す価値がある
-  const claimsPending = (rec) => !!rec.members?.some((m) => m.claimed !== 'yes' && m.reward > 0);
+  // 受け取っていない人（報酬があるのに未受け取り）や、自分の未受け取りがあれば、受け取り状況を読み直す価値がある
+  const claimsPending = (rec) =>
+    !!rec.members?.some((m) => m.claimed !== 'yes' && m.reward > 0) || rec.income.some((i) => i.claimed !== 'yes' && i.amount > 0);
 
   async function refreshClaims(rec) {
-    if (!rec.claimKey || !rec.members) return rec;
-    const claims = await getJson(rec.claimKey).catch(() => null);
-    if (!claims) return rec;
-    const claimOf = new Map((claims.claims || []).filter((c) => c.role === 'player').map((c) => [String(c.id), c.claimed]));
+    const readClaims = claimReader();
+    const claims = rec.claimKey && rec.members ? await readClaims(rec.claimKey) : null;
     return {
       ...rec,
-      members: rec.members.map((m) => {
-        const c = claimOf.get(m.uid);
-        return { ...m, claimed: c ? 'yes' : c === 0 ? 'no' : m.claimed };
-      }),
+      members: claims ? rec.members.map((m) => ({ ...m, claimed: claimStateIn(claims, 'player', m.uid) || m.claimed })) : rec.members,
+      income: await withClaims(rec.income, readClaims),
     };
   }
 
   // 1つのブロックの記録を返す。保存済みで確定したブロックは summary.json を読み直さず、
-  // 未受け取りの人がいるときだけ受け取り状況（小さなファイル）を読み直す。結果データがまだなければ null
+  // 未受け取りがあるときだけ受け取り状況（小さなファイル）を読み直す。結果データがまだなければ null。
+  // 自分の受け取り（income）が無い記録は前の版で保存したものなので、読み直す
   async function loadOne(n, userId, cached) {
-    if (cached) {
-      if (!claimsPending(cached)) return cached;
-      if (cached.claimKey) return refreshClaims(cached);
-      // 受け取り状況の場所を保存していない記録（前の版で保存したもの）は、summary.json から探す
-      const summary = await getJson(`games/block${n}/summary.json`).catch(() => null);
-      const g = (summary?.groups || []).find((x) => x.group_id === cached.group);
-      return g?.claimOverlayKey ? refreshClaims({ ...cached, claimKey: g.claimOverlayKey }) : cached;
-    }
+    if (cached?.income) return claimsPending(cached) ? refreshClaims(cached) : cached;
     const summary = await getJson(`games/block${n}/summary.json`);
     return summary && loadBlock(n, userId, summary);
   }
@@ -291,14 +355,17 @@
     list.replaceChildren();
 
     const mine = records.filter((r) => r.members).map((r) => ({ rec: r, me: r.members.find((m) => m.uid === userId) })).filter((x) => x.me);
-    $('hSummary').hidden = !mine.length;
-    if (mine.length) {
+    const income = records.flatMap((r) => r.income || []);
+    $('hSummary').hidden = !mine.length && !income.length;
+    if (mine.length || income.length) {
       const sum = (f) => mine.reduce((a, x) => a + f(x.me), 0);
+      const coinu = (f) => `${fmtNum(income.filter(f).reduce((a, i) => a + i.amount, 0))} COINU`;
       $('hSumBlocks').textContent = `${mine.length}ブロック`;
-      $('hSumReward').textContent = `${fmtNum(sum((m) => m.reward))} COINU`;
-      $('hSumUnclaimed').textContent = `${fmtNum(mine.filter((x) => x.me.claimed === 'no').reduce((a, x) => a + x.me.reward, 0))} COINU`;
-      $('hSumPoints').textContent = `合計 ${fmtNum(sum((m) => m.totalPoints))}（平均 ${fmtNum(sum((m) => m.totalPoints) / mine.length, 1)}）`;
-      $('hSumRank').textContent = `平均 ${fmtNum(sum((m) => m.rank) / mine.length, 1)}位・1位 ${mine.filter((x) => x.me.rank === 1).length}回`;
+      $('hSumReward').textContent = coinu(() => true);
+      $('hSumClaimed').textContent = coinu((i) => i.claimed === 'yes');
+      $('hSumUnclaimed').textContent = coinu((i) => i.claimed === 'no');
+      $('hSumPoints').textContent = mine.length ? `合計 ${fmtNum(sum((m) => m.totalPoints))}（平均 ${fmtNum(sum((m) => m.totalPoints) / mine.length, 1)}）` : '—';
+      $('hSumRank').textContent = mine.length ? `平均 ${fmtNum(sum((m) => m.rank) / mine.length, 1)}位・1位 ${mine.filter((x) => x.me.rank === 1).length}回` : '—';
     }
 
     list.append(historyTable(userId));
@@ -460,7 +527,7 @@
     head.append(showAll);
     wrap.append(head);
 
-    const rows = records.slice().reverse().filter((r) => cb.checked || r.joined);
+    const rows = records.slice().reverse().filter((r) => cb.checked || r.joined || r.income?.length);
     if (!rows.length) {
       wrap.append(el('p', 'muted small', records.length ? '参加したブロックはまだありません。' : '「読み込む」を押すと、ここに一覧が出ます。'));
       return wrap;
@@ -486,44 +553,56 @@
     return `${d.getMonth() + 1}/${d.getDate()}`;
   };
 
+  // 自分の受け取り（プレイヤー分＋ロックの取り分）の合計と、受け取り状況（全部受け取っていれば済、1つでも未受取なら未）
+  const takeOf = (rec) => (rec.income || []).reduce((a, i) => a + i.amount, 0);
+  const claimOfIncome = (items) =>
+    !items?.length ? '' : items.every((i) => i.claimed === 'yes') ? 'yes' : items.some((i) => i.claimed === 'no') ? 'no' : '';
+
   function blockRows(rec, userId) {
     const tr = el('tr', 'hrow');
     tr.append(el('td', 'hblockno', String(rec.block)), el('td', 'muted', fmtShortDate(rec.start)));
-    const note = (text) => {
-      const td = el('td', 'muted', text);
-      td.colSpan = COLS.length - 2;
-      tr.append(td);
-      return [tr];
+    const me = rec.members?.find((m) => m.uid === userId);
+    const rewardTds = () => {
+      const c = claimOfIncome(rec.income);
+      return [el('td', 'num', rec.income?.length ? fmtNum(takeOf(rec)) : '·'), el('td', `hclaim ${c}`, c === 'yes' ? '済' : c === 'no' ? '未' : '')];
     };
-    if (!rec.joined) {
-      tr.classList.add('off');
-      return note('参加なし');
+    if (!me) {
+      const text = !rec.joined ? '参加なし' : rec.skipped ? 'ゲームなし' : !rec.members ? `結果待ち（${rec.status || '進行中'}）` : '—';
+      if (!rec.joined) tr.classList.add('off');
+      const td = el('td', 'muted', text);
+      if (!rec.income?.length) {
+        td.colSpan = COLS.length - 2;
+        tr.append(td);
+        return [tr];
+      }
+      // 参加していなくても、自分のロックの取り分があるブロック
+      td.textContent = `${text}（ロックの取り分）`;
+      td.colSpan = COLS.length - 6;
+      tr.append(el('td'), el('td'), ...rewardTds(), td);
+      return withDetail(tr, rec, incomeDetail(rec, userId));
     }
-    if (rec.skipped) return note('ゲームなし');
-    if (!rec.members) return note(`結果待ち（${rec.status || '進行中'}）`);
-    const me = rec.members.find((m) => m.uid === userId);
-    if (!me) return note('—');
 
     const rank = el('td', 'num');
     rank.append(el('span', `hrank${me.rank === 1 ? ' top' : ''}`, String(me.rank)), el('span', 'muted', `/${rec.members.length}`));
-    const claimed = el('td', `hclaim ${me.claimed}`, me.claimed === 'yes' ? '済' : me.claimed === 'no' ? '未' : '');
     tr.append(
       rank,
       el('td', 'num', String(me.totalPoints)),
-      el('td', 'num', fmtNum(me.reward)),
-      claimed,
+      ...rewardTds(),
       el('td', 'num', fmtNum(me.chars)),
       el('td', 'num', String(me.rallies)),
       el('td', 'num', me.votedBy.length ? String(me.votedBy.length) : '·'),
       el('td', `num${me.reportedBy.length ? ' warn' : ''}`, me.reportedBy.length ? String(me.reportedBy.length) : '·')
     );
     if (me.disqualified) tr.classList.add('dq');
+    return withDetail(tr, rec, blockDetail(rec, me, userId));
+  }
 
-    // 詳しい内容（開いたときだけ見える行）
+  // 行を押すと開く、詳しい内容の行を付ける
+  function withDetail(tr, rec, content) {
     const detailTr = el('tr', 'hdetail');
     const td = el('td');
     td.colSpan = COLS.length;
-    td.append(blockDetail(rec, me, userId));
+    td.append(content);
     detailTr.append(td);
     const open = openBlocks.has(rec.block);
     detailTr.hidden = !open;
@@ -539,13 +618,54 @@
     return [tr, detailTr];
   }
 
+  const claimText = (c) => (c === 'yes' ? '受取済み' : c === 'no' ? '未受取' : '');
+
+  // 自分の受け取りの内訳（1行1項目。同じ相手へのロックはまとめる）
+  function incomeLines(rec, userId) {
+    const box = el('div');
+    const groups = new Map();
+    for (const i of rec.income || []) {
+      const key = `${i.kind}|${i.uid}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(i);
+    }
+    for (const items of groups.values()) {
+      const i = items[0];
+      const amount = items.reduce((a, x) => a + x.amount, 0);
+      const label =
+        i.kind === 'player'
+          ? `プレイヤー分 ${fmtNum(amount)}（報酬全額 ${fmtNum(i.full)}${amount < i.full ? 'の半分' : '・数えたロックが無いので全額'}）`
+          : `${i.uid === userId ? '自分' : i.name}へのロックの取り分 ${fmtNum(amount)}${i.uid === userId ? '' : `（グループ${i.group}）`}`;
+      const c = claimText(claimOfIncome(items));
+      box.append(el('div', '', c ? `${label}・${c}` : label));
+    }
+    return box;
+  }
+
+  function incomeDetail(rec, userId) {
+    const box = el('div', 'hdetail-box');
+    const dl = el('dl', 'facts hfacts');
+    dl.append(el('dt', '', 'COINU報酬'), el('dd', '', `${fmtNum(takeOf(rec))} COINU`));
+    const dd = el('dd');
+    dd.append(incomeLines(rec, userId));
+    dl.append(el('dt', '', '内訳'), dd);
+    box.append(dl, el('div', 'muted small', 'このブロックには参加していませんが、あなたが作ったロックの取り分があります。'));
+    return box;
+  }
+
   function blockDetail(rec, me, userId) {
     const box = el('div', 'hdetail-box');
     const dl = el('dl', 'facts hfacts');
-    const row = (k, v) => dl.append(el('dt', '', k), el('dd', '', v));
+    const row = (k, v) => {
+      const dd = el('dd');
+      dd.append(v);
+      dl.append(el('dt', '', k), dd);
+    };
     row('グループ', `${rec.group}（${fmtDate(rec.start)}）`);
     row('採掘ポイント', `${me.totalPoints}（ロック ${me.lockPoints}・投票 ${me.votePoints >= 0 ? '+' : ''}${me.votePoints}・密告 ${me.reportPoints || '-'}）`);
-    row('COINU報酬', `${fmtNum(me.reward)} COINU${me.claimed === 'yes' ? '（受取済み）' : me.claimed === 'no' ? '（未受取）' : ''}`);
+    const c = claimText(claimOfIncome(rec.income));
+    row('COINU報酬', `${fmtNum(takeOf(rec))} COINU${c ? `（${c}）` : ''}`);
+    if (rec.income?.length) row('内訳', incomeLines(rec, userId));
     row('ロック中のETH', `${me.lockEth} ETH${me.lockers.length ? `（${me.lockers.join('、')}からも）` : ''}`);
     row('投票先', me.voteTo ? rec.names?.[me.voteTo] || me.voteTo : 'なし');
     row('投票された', me.votedBy.length ? nameList(rec, me.votedBy).join('、') : 'なし');
@@ -601,24 +721,33 @@
     const p = (n) => String(n).padStart(2, '0');
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}`;
   };
-  const claimText = (c) => (c === 'yes' ? '受取済み' : c === 'no' ? '未受取' : '');
-
-  // 自分の成績（1ブロック1行）
+  // 自分の成績（1ブロック1行。参加していなくても、ロックの取り分があるブロックは入れる）
   function csvMine() {
     const userId = normalizeUserId($('hUserId').value);
-    const rows = [
-      ['ブロック', 'グループ', 'チャット開始', '人数', '順位', '文字数', '会話回数', '投票先', '投票された数', '投票してくれた人', '密告先', '密告された数', '密告した人',
-        'ロック中のETH', 'ロックしてくれた人', 'ロックポイント', '投票ポイント', '密告ポイント', '採掘ポイント', 'COINU報酬', '報酬', '失格', 'ゲームURL'],
-    ];
+    const head = ['ブロック', 'グループ', 'チャット開始', '人数', '順位', '文字数', '会話回数', '投票先', '投票された数', '投票してくれた人', '密告先', '密告された数', '密告した人',
+      'ロック中のETH', 'ロックしてくれた人', 'ロックポイント', '投票ポイント', '密告ポイント', '採掘ポイント', '報酬全額', 'COINU報酬（自分の受取）', '受取', '失格', 'ゲームURL'];
+    const rows = [head];
     for (const rec of records) {
       const me = rec.members?.find((m) => m.uid === userId);
-      if (!me) continue;
+      const take = rec.income?.length ? takeOf(rec) : '';
+      const claimed = claimText(claimOfIncome(rec.income));
+      if (!me) {
+        if (!rec.income?.length) continue;
+        const row = head.map(() => '');
+        row[0] = rec.block;
+        row[1] = rec.joined ? '' : '参加なし';
+        row[2] = fmtDate(rec.start);
+        row[head.indexOf('COINU報酬（自分の受取）')] = take;
+        row[head.indexOf('受取')] = claimed;
+        rows.push(row);
+        continue;
+      }
       rows.push([
         rec.block, rec.group, fmtDate(rec.start), rec.members.length, me.rank, me.chars, me.rallies,
         me.voteTo ? rec.names?.[me.voteTo] || me.voteTo : '', me.votedBy.length, nameList(rec, me.votedBy).join(' / '),
         nameList(rec, me.reportTo).join(' / '), me.reportedBy.length, nameList(rec, me.reportedBy).join(' / '),
-        me.lockEth, me.lockers.join(' / '), me.lockPoints, me.votePoints, me.reportPoints, me.totalPoints, me.reward,
-        claimText(me.claimed), me.disqualified ? me.disqualifyReason || 'あり' : '', rec.url,
+        me.lockEth, me.lockers.join(' / '), me.lockPoints, me.votePoints, me.reportPoints, me.totalPoints, me.reward, take,
+        claimed, me.disqualified ? me.disqualifyReason || 'あり' : '', rec.url,
       ]);
     }
     download(`coinu_自分の成績_${stamp()}.csv`, csv(rows));
@@ -629,7 +758,7 @@
     const userId = normalizeUserId($('hUserId').value);
     const rows = [
       ['ブロック', 'グループ', '名前', 'ユーザーID', '自分', '順位', '文字数', '会話回数', '投票先', '投票先ID', '投票された数', '投票してくれた人',
-        '密告先', '密告先ID', '密告された数', '密告した人', 'ロック中のETH', 'ロックポイント', '投票ポイント', '密告ポイント', '採掘ポイント', 'COINU報酬', '報酬', '失格'],
+        '密告先', '密告先ID', '密告された数', '密告した人', 'ロック中のETH', 'ロックポイント', '投票ポイント', '密告ポイント', '採掘ポイント', '報酬全額', 'プレイヤー分の受取', '失格'],
     ];
     for (const rec of records) {
       if (!rec.members) continue;

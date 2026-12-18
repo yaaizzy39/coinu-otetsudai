@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "COINUのお手伝い",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "COINUで参加したブロックの成績を一覧・CSVにし、誰から投票をもらうと取り分がいくらになるかを示し、複数ブロックの報酬をEtherscanでまとめて請求するための入力を手伝います。",
   "permissions": ["sidePanel", "storage", "scripting"],
   "host_permissions": ["https://bitcoinu.org/*", "https://r2.bitcoinu.org/*", "https://ethereum-rpc.publicnode.com/*", "https://eth.drpc.org/*", "https://1rpc.io/*"],
