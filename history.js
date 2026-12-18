@@ -5,6 +5,10 @@
   const SITE = 'https://bitcoinu.org';
   const CACHE_KEY = 'historyCache'; // { userId, blocks: { [n]: 記録 } }（結果が確定したブロックだけ保存）
   const USER_KEY = 'historyUserId';
+  // ブロック0の応募開始が 2026-11-21 17:00（日本時間）で、4日ごと（「まとめ請求」と同じ定数）
+  const START_MS = Date.parse('2026-11-21T17:00:00+09:00');
+  const BLOCK_MS = 4 * 86400000;
+  const MAX_BLOCK_NUM = 363;
 
   const $ = (id) => document.getElementById(id);
   let busy = false;
@@ -17,6 +21,20 @@
     if (res.status === 404 || res.status === 403) return null;
     if (!res.ok) throw new Error(`${path} を読めませんでした（HTTP ${res.status}）`);
     return res.json();
+  }
+
+  // list の各要素に fn を、同時に limit 個まで実行する（結果は list の順）
+  async function mapLimit(list, limit, fn) {
+    const out = new Array(list.length);
+    let next = 0;
+    const worker = async () => {
+      while (next < list.length) {
+        const i = next++;
+        out[i] = await fn(list[i], i);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, list.length) }, worker));
+    return out;
   }
 
   const parseList = (v) => {
@@ -118,7 +136,14 @@
     const base = { block: n, start: t.chattingStart || 0, end: t.closeAt || 0, groupCount: (summary.groups || []).length };
     const g = (summary.groups || []).find((x) => (x.members || []).some((m) => String(m.userId) === userId));
     if (!g) return { ...base, joined: false, final: isFinal(summary) };
-    const rec = { ...base, joined: true, group: g.group_id, status: g.status, url: `${SITE}/game?block=${n}&group=${g.group_id}` };
+    const rec = {
+      ...base,
+      joined: true,
+      group: g.group_id,
+      status: g.status,
+      url: `${SITE}/game?block=${n}&group=${g.group_id}`,
+      claimKey: g.claimOverlayKey || '',
+    };
     if (g.status !== 'completed' || !g.detailKey) return { ...rec, final: false };
     const [detail, claims] = await Promise.all([getJson(g.detailKey), g.claimOverlayKey ? getJson(g.claimOverlayKey) : null]);
     if (!detail) return { ...rec, final: false };
@@ -130,10 +155,12 @@
   // 全グループの結果が出ていれば、もう変わらない（報酬の受け取り状況は別に読み直す）
   const isFinal = (summary) => (summary.groups || []).length > 0 && summary.groups.every((g) => g.status === 'completed');
 
-  async function refreshClaims(rec, summary) {
-    const g = (summary.groups || []).find((x) => x.group_id === rec.group);
-    if (!g?.claimOverlayKey || !rec.members) return rec;
-    const claims = await getJson(g.claimOverlayKey).catch(() => null);
+  // 受け取っていない人（報酬があるのに未受け取り）がいれば、受け取り状況を読み直す価値がある
+  const claimsPending = (rec) => !!rec.members?.some((m) => m.claimed !== 'yes' && m.reward > 0);
+
+  async function refreshClaims(rec) {
+    if (!rec.claimKey || !rec.members) return rec;
+    const claims = await getJson(rec.claimKey).catch(() => null);
     if (!claims) return rec;
     const claimOf = new Map((claims.claims || []).filter((c) => c.role === 'player').map((c) => [String(c.id), c.claimed]));
     return {
@@ -145,10 +172,27 @@
     };
   }
 
+  // 1つのブロックの記録を返す。保存済みで確定したブロックは summary.json を読み直さず、
+  // 未受け取りの人がいるときだけ受け取り状況（小さなファイル）を読み直す。結果データがまだなければ null
+  async function loadOne(n, userId, cached) {
+    if (cached) {
+      if (!claimsPending(cached)) return cached;
+      if (cached.claimKey) return refreshClaims(cached);
+      // 受け取り状況の場所を保存していない記録（前の版で保存したもの）は、summary.json から探す
+      const summary = await getJson(`games/block${n}/summary.json`).catch(() => null);
+      const g = (summary?.groups || []).find((x) => x.group_id === cached.group);
+      return g?.claimOverlayKey ? refreshClaims({ ...cached, claimKey: g.claimOverlayKey }) : cached;
+    }
+    const summary = await getJson(`games/block${n}/summary.json`);
+    return summary && loadBlock(n, userId, summary);
+  }
+
   async function loadAll({ fresh = false } = {}) {
     if (busy) return;
+    // 空欄なら、ログイン中のIDを入れてから読む
+    if (!$('hUserId').value.trim() && !(await fetchUserId())) return;
     const userId = normalizeUserId($('hUserId').value);
-    if (!userId) return setStatus('ユーザーIDを入れてください（プロフィールのURL /user?id=… の数字）。', 'ng');
+    if (!userId) return setStatus('ユーザーIDは数字で入れてください（空欄のまま「読み込む」を押すと、ログイン中のIDを自動で入れます）。', 'ng');
     $('hUserId').value = userId;
     await chrome.storage.local.set({ [USER_KEY]: userId });
 
@@ -157,30 +201,50 @@
     try {
       const stored = (await chrome.storage.local.get(CACHE_KEY))[CACHE_KEY];
       const cache = !fresh && stored?.userId === userId ? stored : { userId, blocks: {} };
-      const out = [];
-      for (let n = 0; n < 10000; n++) {
-        setStatus(`ブロック${n}を読んでいます…`);
-        const summary = await getJson(`games/block${n}/summary.json`);
-        if (!summary) break; // まだないブロック
-        let rec = cache.blocks[n];
-        if (rec) {
-          if (rec.joined) rec = await refreshClaims(rec, summary);
-        } else {
-          rec = await loadBlock(n, userId, summary);
-        }
-        if (rec.final) cache.blocks[n] = rec;
-        out.push(rec);
-      }
+      // 日付から、応募が始まっているブロックまで（時計のずれに備えて1つ先まで）を調べる
+      const last = Math.min(MAX_BLOCK_NUM, Math.floor((Date.now() - START_MS) / BLOCK_MS) + 1);
+      const nums = Array.from({ length: Math.max(0, last + 1) }, (_, i) => i);
+      let done = 0;
+      const out = (
+        await mapLimit(nums, 4, async (n) => {
+          const rec = await loadOne(n, userId, cache.blocks[n]);
+          setStatus(`ブロックを読んでいます…（${++done}/${nums.length}）`);
+          return rec;
+        })
+      ).filter(Boolean); // まだ結果データがないブロックは除く
+      for (const rec of out) if (rec.final) cache.blocks[rec.block] = rec;
       await chrome.storage.local.set({ [CACHE_KEY]: { ...cache, savedAt: Date.now() } });
       records = out;
       const joined = out.filter((r) => r.joined).length;
-      setStatus(out.length ? `ブロック0〜${out.length - 1}を読みました（参加 ${joined}ブロック）。` : 'ブロックが見つかりませんでした。', 'ok');
+      setStatus(out.length ? `ブロック0〜${out[out.length - 1].block}を読みました（参加 ${joined}ブロック）。` : 'ブロックが見つかりませんでした。', 'ok');
     } catch (e) {
       setStatus(`読み込めませんでした: ${e.message}`, 'ng');
     } finally {
       busy = false;
       render();
     }
+  }
+
+  // サイトにログイン中の自分のIDを欄に入れる。見つからなければ ''
+  async function fetchUserId() {
+    busy = true;
+    renderButtons();
+    setStatus('COINUのサイトから、ログイン中のユーザーIDを読んでいます…');
+    try {
+      const uid = await SITEUSER.read().catch(() => '');
+      if (uid) $('hUserId').value = uid;
+      else setStatus('ログイン中のユーザーIDが見つかりませんでした。このブラウザで bitcoinu.org にログインしてから、もう一度押してください（IDを手で入れても使えます）。', 'ng');
+      return uid;
+    } finally {
+      busy = false;
+      renderButtons();
+    }
+  }
+
+  async function onFetchUserId() {
+    if (busy) return;
+    const uid = await fetchUserId();
+    if (uid) setStatus(`ユーザーID ${uid} を入れました。「読み込む」で成績を読み込みます。`, 'ok');
   }
 
   function normalizeUserId(v) {
@@ -206,6 +270,7 @@
   function renderButtons() {
     $('hLoadBtn').disabled = busy;
     $('hReloadBtn').disabled = busy;
+    $('hFetchUidBtn').disabled = busy;
     const has = records.some((r) => r.members);
     $('hCsvMineBtn').disabled = busy || !has;
     $('hCsvAllBtn').disabled = busy || !has;
@@ -610,6 +675,7 @@
     }
     $('hLoadBtn').addEventListener('click', () => loadAll());
     $('hReloadBtn').addEventListener('click', () => loadAll({ fresh: true }));
+    $('hFetchUidBtn').addEventListener('click', onFetchUserId);
     $('hUserId').addEventListener('keydown', (e) => e.key === 'Enter' && loadAll());
     $('hCsvMineBtn').addEventListener('click', csvMine);
     $('hCsvAllBtn').addEventListener('click', csvAll);

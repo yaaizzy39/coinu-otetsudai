@@ -28,6 +28,7 @@
     { label: 'チップ 2 gwei', wei: 2_000_000_000n },
   ];
   const SETTINGS_KEY = 'claimSettings';
+  const LIFECYCLE_KEY = 'claimLifecycleCache'; // { [n]: ブロックの状態 }（請求期間が終わって、もう変わらないブロックだけ保存）
   const FILL_KEY = 'etherscanFill';
   const SIG = {
     claimBatch: 'claimBatch((uint256,string,address,uint256)[],bytes32[][])',
@@ -248,6 +249,27 @@
     const m = s.match(/[?&]id=(\d+)/) || s.match(/^(\d+)$/);
     return m && L.isUid(m[1]) ? m[1] : '';
   }
+  // サイトにログイン中の自分のIDを欄に入れる。見つからなければ ''
+  async function fetchUid() {
+    busy = true;
+    render();
+    setStatus('COINUのサイトから、ログイン中のユーザーIDを読んでいます…');
+    try {
+      const uid = await SITEUSER.read().catch(() => '');
+      if (uid) $('cUid').value = uid;
+      else setStatus('ログイン中のユーザーIDが見つかりませんでした。このブラウザで bitcoinu.org にログインしてから、もう一度押してください（IDを手で入れても使えます）。', 'ng');
+      return uid;
+    } finally {
+      busy = false;
+      render();
+    }
+  }
+
+  async function onFetchUid() {
+    if (busy) return;
+    const uid = await fetchUid();
+    if (uid) setStatus(`ユーザーID ${uid} を入れました。「請求できる報酬を調べる」で探します。`, 'ok');
+  }
   const parseIds = (v) =>
     new Set(
       String(v || '')
@@ -258,8 +280,10 @@
 
   async function scan() {
     if (busy) return;
+    // 空欄なら、ログイン中のIDを入れてから調べる
+    if (!$('cUid').value.trim() && !(await fetchUid())) return;
     const uid = normalizeUid($('cUid').value);
-    if (!uid) return setStatus('ユーザーIDを入れてください（プロフィールのURL /user?id=… の数字）。', 'ng');
+    if (!uid) return setStatus('ユーザーIDは数字で入れてください（空欄のまま調べると、ログイン中のIDを自動で入れます）。', 'ng');
     $('cUid').value = uid;
     const manual = parseIds($('cLockIds').value);
     $('cLockIds').value = [...manual].join(', ');
@@ -274,8 +298,15 @@
       const now = Date.now() / 1000;
       const last = Math.min(MAX_BLOCK_NUM, Math.floor((now - START_TIME) / BLOCK_INTERVAL));
       const nums = Array.from({ length: Math.max(0, last + 1) }, (_, i) => i);
+      // 請求期間が終わったブロックは前回読んだ状態を使い、それ以外だけチェーンから読む
+      const saved = (await chrome.storage.local.get(LIFECYCLE_KEY))[LIFECYCLE_KEY] || {};
+      const todo = nums.filter((n) => !saved[n]);
       setStatus('ブロックの状態をチェーンから読んでいます…');
-      const lcs = await mapLimit(nums, 4, getLifecycle);
+      const read = await mapLimit(todo, 4, getLifecycle);
+      const lcs = { ...saved };
+      todo.forEach((n, i) => (lcs[n] = read[i]));
+      const closed = Object.fromEntries(nums.filter((n) => lcs[n].stage > 3).map((n) => [n, lcs[n]]));
+      await chrome.storage.local.set({ [LIFECYCLE_KEY]: closed });
 
       const out = [];
       for (const n of nums) {
@@ -632,6 +663,7 @@
 
   function render() {
     $('cScanBtn').disabled = busy;
+    $('cFetchUidBtn').disabled = busy;
     const items = allItems();
     const sel = selectedItems();
     const ok = items.filter((i) => i.status === 'ok');
@@ -795,6 +827,7 @@
     $('cLockIds').value = (s.lockIds || []).join(', ');
     $('cAutoLocks').checked = s.autoLocks !== false;
     $('cScanBtn').addEventListener('click', scan);
+    $('cFetchUidBtn').addEventListener('click', onFetchUid);
     $('cUid').addEventListener('keydown', (e) => e.key === 'Enter' && scan());
     $('cSimBtn').addEventListener('click', simulate);
     $('cFillBtn').addEventListener('click', openEtherscan);

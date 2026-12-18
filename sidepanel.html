@@ -8,10 +8,12 @@
 <body>
   <header>
     <h1>COINUのお手伝い</h1>
+    <a class="header-link" href="https://bitcoinu.org/mypage/" target="_blank" rel="noopener" title="COINUのマイページを新しいタブで開きます">マイページ ↗</a>
   </header>
 
   <nav class="tabs">
     <button data-tab="history">ブロック成績</button>
+    <button data-tab="sim">取り分</button>
     <button data-tab="claim">まとめ請求</button>
   </nav>
 
@@ -22,10 +24,10 @@
       <label class="field">
         <span>あなたのユーザーID</span>
         <div class="input-row">
-          <input type="text" id="hUserId" spellcheck="false" autocomplete="off" placeholder="例: 123456789">
+          <input type="text" id="hUserId" spellcheck="false" autocomplete="off" placeholder="空欄なら、ログイン中のIDを自動で入れます">
           <button id="hLoadBtn" class="primary">読み込む</button>
         </div>
-        <small class="muted">プロフィールのURL（bitcoinu.org/user?id=…）の数字です。URLをそのまま貼っても使えます。</small>
+        <small class="muted">空欄のまま「読み込む」を押すと、このブラウザでCOINUにログインしているIDを自動で入れます。<button id="hFetchUidBtn" class="link">ログイン中のIDを入れる</button>で入れ直せます。</small>
       </label>
       <p id="hStatus" class="small"></p>
       <div class="buttons">
@@ -51,6 +53,19 @@
     <div id="hList"></div>
   </div>
 
+  <div id="tab-sim" hidden>
+    <section class="card">
+      <h2>誰から投票をもらうと、取り分がいくらになるか</h2>
+      <div class="input-row">
+        <select id="sBlock"></select>
+        <button id="sLoadBtn" class="primary">読み込む</button>
+      </div>
+      <p id="sStatus" class="small"></p>
+      <p class="muted small">ユーザーIDは「ブロック成績」タブと同じものを使います（空なら、ログイン中のIDを自動で入れます）。サイトが公開している抽選の記録・グループ分け・結果データを読むだけです。</p>
+    </section>
+    <div id="sResult"></div>
+  </div>
+
   <div id="tab-claim" hidden>
     <section class="card">
       <h2>報酬のまとめ請求（Etherscan の入力アシスト）</h2>
@@ -63,8 +78,8 @@
       </ul>
       <label class="field">
         <span>あなたのユーザーID</span>
-        <input type="text" id="cUid" spellcheck="false" autocomplete="off" placeholder="例: 123456789">
-        <small class="muted">プロフィールのURL（bitcoinu.org/user?id=…）の数字です。プレイヤー分はこのIDの報酬を探します。</small>
+        <input type="text" id="cUid" spellcheck="false" autocomplete="off" placeholder="空欄なら、ログイン中のIDを自動で入れます">
+        <small class="muted">プレイヤー分はこのIDの報酬を探します。空欄のまま調べると、このブラウザでCOINUにログインしているIDを自動で入れます。<button id="cFetchUidBtn" class="link">ログイン中のIDを入れる</button>で入れ直せます。</small>
       </label>
       <label class="check">
         <input type="checkbox" id="cAutoLocks" checked>
@@ -109,7 +124,9 @@
   </div>
 
   <script src="tabs.js"></script>
+  <script src="siteuser.js"></script>
   <script src="history.js"></script>
+  <script src="sim.js"></script>
   <script src="claimlib.js"></script>
   <script src="claim.js"></script>
 </body>
