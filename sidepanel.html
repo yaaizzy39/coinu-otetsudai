@@ -12,11 +12,24 @@
   </header>
 
   <nav class="tabs">
-    <button data-tab="history">ブロック成績</button>
+    <button data-tab="members">メンバー</button>
     <button data-tab="sim">取り分</button>
+    <button data-tab="history">ブロック成績</button>
     <button data-tab="claim">まとめ請求</button>
   </nav>
 
+
+  <div id="tab-members" hidden>
+    <section class="card">
+      <h2>開いているゲームのメンバー</h2>
+      <div class="input-row">
+        <p id="mStatus" class="small"></p>
+        <button id="mLoadBtn" class="primary">読み直す</button>
+      </div>
+      <p class="muted small">今見ているゲームのタブ（なければ、開いているゲームのタブ）のグループを出します。ユーザーIDは「ブロック成績」タブと同じものを使います。サイトが公開しているデータを読むだけです。</p>
+    </section>
+    <div id="mResult"></div>
+  </div>
 
   <div id="tab-history" hidden>
     <section class="card">
@@ -127,6 +140,7 @@
   <script src="tabs.js"></script>
   <script src="siteuser.js"></script>
   <script src="history.js"></script>
+  <script src="members.js"></script>
   <script src="sim.js"></script>
   <script src="claimlib.js"></script>
   <script src="claim.js"></script>

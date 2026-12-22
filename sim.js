@@ -140,7 +140,7 @@
 
     const members = players
       .filter((p) => roster[String(p.uid)] === group)
-      .map((p) => ({ uid: String(p.uid), name: p.name || String(p.uid), ...lockInfo(p.depIds, String(p.uid), n) }));
+      .map((p) => ({ uid: String(p.uid), name: p.name || String(p.uid), img: p.img || '', ...lockInfo(p.depIds, String(p.uid), n) }));
     const sumDp = players.reduce((a, p) => a + lockInfo(p.depIds, String(p.uid), n).dp, 0);
     const me = members.find((m) => m.uid === uid);
     const est = await estimateRatio(n);
@@ -176,6 +176,7 @@
       return {
         uid: id,
         name: m.name || id,
+        img: m.img || '',
         ...lockInfo(m.depIds, id, n),
         totalPoints,
         // 密告がなかったときの採掘ポイント（自分の密告で失格した人は、ロック＋投票の点）
@@ -253,6 +254,17 @@
     if (cls) e.className = cls;
     if (text != null) e.textContent = text;
     return e;
+  }
+
+  // X のプロフィール画像（URLが無いか、読めなければ出さない）
+  function avatar(src) {
+    if (!src) return '';
+    const img = el('img', 'avatar');
+    img.src = src;
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.addEventListener('error', () => img.remove());
+    return img;
   }
 
   function setStatus(text, cls = '') {
@@ -377,7 +389,7 @@
     const top = el('div', 'sperson-top');
     const name = el('span', 'sname', m.name);
     name.title = `ユーザーID ${m.uid}`;
-    top.append(name);
+    top.append(avatar(m.img), name);
     if (v.final && m.voteTo === v.me.uid) top.append(el('span', 'stag', '実際に投票'));
     if (m.byMyReport) top.append(el('span', 'stag dq', '実際に密告で失格'));
     else if (m.disqualified) top.append(el('span', 'stag dq', '失格'));

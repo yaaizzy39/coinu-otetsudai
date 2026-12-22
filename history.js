@@ -103,6 +103,7 @@
       return {
         uid,
         name: nameOf.get(uid) || uid,
+        img: info.img || '', // X のプロフィール画像
         chars,
         rallies,
         voteTo: r.vote_target_uid ? String(r.vote_target_uid) : '',
@@ -244,9 +245,10 @@
 
   // 1つのブロックの記録を返す。保存済みで確定したブロックは summary.json を読み直さず、
   // 未受け取りがあるときだけ受け取り状況（小さなファイル）を読み直す。結果データがまだなければ null。
-  // 自分の受け取り（income）が無い記録は前の版で保存したものなので、読み直す
+  // 自分の受け取り（income）やメンバーのアイコン（img）が無い記録は前の版で保存したものなので、読み直す
   async function loadOne(n, userId, cached) {
-    if (cached?.income) return claimsPending(cached) ? refreshClaims(cached) : cached;
+    const old = !cached?.income || (cached.members?.length && !('img' in cached.members[0]));
+    if (!old) return claimsPending(cached) ? refreshClaims(cached) : cached;
     const summary = await getJson(`games/block${n}/summary.json`);
     return summary && loadBlock(n, userId, summary);
   }
@@ -348,6 +350,17 @@
     return e;
   }
 
+  // X のプロフィール画像（URLが無いか、読めなければ出さない）
+  function avatar(src) {
+    if (!src) return '';
+    const img = el('img', 'avatar');
+    img.src = src;
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.addEventListener('error', () => img.remove());
+    return img;
+  }
+
   function render() {
     renderButtons();
     const userId = normalizeUserId($('hUserId').value);
@@ -405,6 +418,7 @@
           people.set(m.uid, p);
         }
         p.name = m.name; // 新しいブロックの名前で上書き（名前を変えた人は最新の名前になる）
+        p.img = m.img;
         add(p, 'together', rec.block);
         if (m.voteTo === userId) add(p, 'votedMe', rec.block);
         if (me.voteTo === m.uid) add(p, 'myVote', rec.block);
@@ -486,7 +500,7 @@
       a.target = '_blank';
       a.rel = 'noopener';
       a.title = `ユーザーID ${p.uid}`;
-      nameTd.append(a);
+      nameTd.append(avatar(p.img), a);
       tr.append(nameTd);
       for (const { key } of PEOPLE_COLS.slice(1)) {
         const n = p[key];
@@ -680,9 +694,11 @@
     table.append(thead);
     for (const m of rec.members.slice().sort((a, b) => a.rank - b.rank)) {
       const tr = el('tr', m.uid === userId ? 'me' : '');
+      const nameTd = el('td');
+      nameTd.append(avatar(m.img), m.name);
       tr.append(
         el('td', '', `#${m.rank}`),
-        el('td', '', m.name),
+        nameTd,
         el('td', 'num', String(m.totalPoints)),
         el('td', '', m.voteTo ? rec.names?.[m.voteTo] || m.voteTo : '—'),
         el('td', '', m.reportTo.length ? nameList(rec, m.reportTo).join('、') : '—')
@@ -811,6 +827,9 @@
     $('hCsvPeopleBtn').addEventListener('click', csvPeople);
     render();
   }
+
+  // 「メンバー」タブから、過去のブロックの結果を読み直すのに使う
+  globalThis.HISTORY = { load: () => loadAll() };
 
   init();
 })();

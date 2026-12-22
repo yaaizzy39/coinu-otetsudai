@@ -181,6 +181,10 @@ select {
 .tabs button { border: none; border-bottom: 2px solid transparent; border-radius: 0; background: none; padding: 6px 12px; color: var(--muted); font-weight: 600; }
 .tabs button.active { color: var(--text); border-bottom-color: var(--accent); }
 
+/* 名前の横のアイコン（X のプロフィール画像。メンバー・ブロック成績・取り分） */
+.avatar { flex: none; align-self: center; width: 20px; height: 20px; border-radius: 50%; object-fit: cover; vertical-align: middle; background: var(--bar-bg); }
+td > .avatar { margin-right: 4px; }
+
 /* ブロック成績 */
 #hStatus.ok { color: var(--ok); }
 #hStatus.ng { color: var(--danger); }
@@ -286,3 +290,31 @@ select {
 .snotes { margin-top: 8px; }
 #sResult .htable-head a { color: var(--info); text-decoration: none; }
 #sResult .htable-head a:hover { text-decoration: underline; }
+
+/* メンバー */
+#mStatus { flex: 1; min-width: 0; margin: 0; }
+#mStatus.ok { color: var(--ok); }
+#mStatus.ng, #tab-members .ng { color: var(--danger); }
+#tab-members .input-row button { flex: none; }
+#mResult .htable-head a { color: var(--info); text-decoration: none; }
+#mResult .htable-head a:hover { text-decoration: underline; }
+.mphase { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.mcard { padding: 8px 0; border-top: 1px solid var(--border); font-size: 12px; }
+.mcard.self { background: var(--bar-bg); margin: 0 -12px; padding: 8px 12px; border-radius: 6px; border-top-color: transparent; }
+.mcard.dq .mname { text-decoration: line-through; }
+.mtop { display: flex; align-items: baseline; gap: 6px; }
+.mname { font-weight: 700; color: inherit; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.mname:hover { color: var(--info); text-decoration: underline; }
+.mpt { margin-left: auto; flex: none; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mtags { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 2px; }
+.stag.plain { background: var(--bar-bg); color: var(--muted); }
+.mcard.self .stag.plain { background: var(--card); }
+.stag.on { background: var(--ok); color: var(--card); }
+.stag.info { background: var(--info); color: var(--card); }
+.stag.warn { background: var(--accent); color: var(--accent-text); }
+.mline { display: flex; gap: 8px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.mlabel { flex: none; width: 4.5em; color: var(--muted); }
+.mbody { flex: 1; min-width: 0; word-break: break-word; }
+.mline.muted .mbody { color: var(--muted); }
+.mbody .good { color: var(--ok); font-weight: 700; }
+.mbody .bad { color: var(--danger); font-weight: 700; }
