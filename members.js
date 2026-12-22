@@ -91,15 +91,22 @@
   function lockInfo(depIds, uid, n) {
     const minUnlock = START_MS + (n + 2) * BLOCK_MS;
     let total = 0n;
+    let own = 0n;
     const locks = [];
     for (const d of parseObj(depIds).deposits || []) {
       const a = toBig(d.amount);
       if (a <= 0n) continue;
       const counted = Number(d.unlockTime) * 1000 >= minUnlock;
+      const from = String(d.idFrom);
       if (counted) total += a;
-      locks.push({ from: String(d.idFrom), name: d.name || String(d.idFrom), wei: a, counted });
+      if (counted && from === uid) own += a;
+      locks.push({ from, name: d.name || from, wei: a, counted });
     }
-    return { dp: Number(isqrt(total / 10n ** 14n)), eth: eth(total), locks, others: locks.filter((l) => l.from !== uid) };
+    const dp = Number(isqrt(total / 10n ** 14n));
+    // ロックptは合計の平方根なので、自分の分と他の人の分を足しても合わない。
+    // 自分の分 = 自分のロックだけのときのpt、他の人の分 = 他の人のロックで増えた分（足すと dp になる）
+    const ownDp = Number(isqrt(own / 10n ** 14n));
+    return { dp, ownDp, othersDp: dp - ownDp, eth: eth(total), ownEth: eth(own), othersEth: eth(total - own), locks, others: locks.filter((l) => l.from !== uid) };
   }
 
   const entryEnd = (n) => START_MS + (n + 1) * BLOCK_MS;
@@ -502,7 +509,12 @@
     } else if (m.presence === 'online') top.append(tag('オンライン', 'on', 'いまゲーム画面に接続しています（サイトの公開データから）'));
     else if (m.presence === 'away') top.append(tag('離席', 'plain', 'ゲーム画面から離れています（サイトの公開データから）'));
     const pt = el('span', 'mpt', `ロック ${m.dp}pt`);
-    pt.title = `${fmtNum(m.eth, 4)} ETH。この人から投票をもらうと、あなたにこの点が入ります`;
+    if (m.dp) pt.append(el('span', 'mpt-split', `自分 ${m.ownDp}＋他者 ${m.othersDp}`));
+    pt.title = [
+      `${fmtNum(m.eth, 4)} ETH。この人から投票をもらうと、あなたにこの点が入ります`,
+      `自分のロック ${fmtNum(m.ownEth, 4)} ETH → ${m.ownDp}pt（自分のロックだけのときの点）`,
+      `他者からのロック ${fmtNum(m.othersEth, 4)} ETH → ＋${m.othersDp}pt（他者のロックで増えた点）`,
+    ].join('\n');
     top.append(pt);
     card.append(top);
 
@@ -612,7 +624,7 @@
     d.append(el('summary', '', 'それぞれの意味'));
     const ul = el('ul', 'steps muted');
     const li = (t) => ul.append(el('li', '', t));
-    li('ロック … ロックpt（√(ロックの合計 ÷ 0.0001 ETH) の切り捨て）。その人から投票をもらうと、この点があなたに入ります。期限が早くてこのブロックで数えないロックは除いています。');
+    li('ロック … ロックpt（√(ロックの合計 ÷ 0.0001 ETH) の切り捨て）。その人から投票をもらうと、この点があなたに入ります。期限が早くてこのブロックで数えないロックは除いています。「自分＋他者」は、自分のロックだけのときの点と、他者からのロックで増えた点です（平方根なので、それぞれのロックだけで出した点を足しても合計になりません）。');
     li('あなたにロック／あなたがロック … その人とあなたの間のロック。「〇〇からロック」は、同じグループの別の人がその人にロックしていることです（投票し合う約束があるかもしれません）。');
     li('投票済・密告済 … 投票・密告を出した人です。相手は暗号化されていて、結果が出るまで分かりません。');
     li(`今回 … ${v.final ? 'タイムラインに残った' : 'これまでの'}発言の件数・文字数（半角1・全角2）・会話回数（自分の発言のすぐ後に、他の人の発言が続いた回数）。`);
